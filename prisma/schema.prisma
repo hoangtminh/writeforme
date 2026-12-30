@@ -1,0 +1,23 @@
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model Question {
+  id         String    @id @default(cuid())
+  authorName String    @default("Ẩn danh")
+  content    String
+  visibility String    @default("PUBLIC") // "PUBLIC" | "PRIVATE"
+  cardTheme  String    @default("wood")   // "wood" | "mai" | "dao" | "crimson"
+  answer     String?
+  answeredAt DateTime?
+  isHidden   Boolean   @default(false)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([visibility, isHidden, createdAt])
+}
