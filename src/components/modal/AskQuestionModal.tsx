@@ -1,7 +1,17 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { X, Globe, Lock, Send, CheckCircle2 } from "lucide-react";
+import {
+  X,
+  Globe,
+  Lock,
+  Send,
+  CheckCircle2,
+  Copy,
+  Check,
+  KeyRound,
+  Eye,
+} from "lucide-react";
 import { CARD_THEMES } from "@/lib/validation";
 import type {
   CardTheme,
@@ -9,11 +19,18 @@ import type {
   QuestionVisibility,
 } from "@/types/question";
 
+interface PrivateCreatedResult {
+  question: PublicQuestion;
+  accessToken: string;
+  secretPath: string;
+}
+
 interface AskQuestionModalProps {
   open: boolean;
   onClose: () => void;
   onPublicCreated: (question: PublicQuestion) => void;
-  onPrivateCreated: () => void;
+  onPrivateCreated: (question: PublicQuestion) => void;
+  onViewPrivate?: (question: PublicQuestion) => void;
 }
 
 export function AskQuestionModal({
@@ -21,6 +38,7 @@ export function AskQuestionModal({
   onClose,
   onPublicCreated,
   onPrivateCreated,
+  onViewPrivate,
 }: AskQuestionModalProps) {
   const [authorName, setAuthorName] = useState("");
   const [content, setContent] = useState("");
@@ -28,12 +46,15 @@ export function AskQuestionModal({
   const [cardTheme, setCardTheme] = useState<CardTheme>("wood");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [privateSent, setPrivateSent] = useState(false);
+  const [privateResult, setPrivateResult] =
+    useState<PrivateCreatedResult | null>(null);
+  const [copiedMode, setCopiedMode] = useState<"link" | "code" | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setErrorMsg(null);
-    setPrivateSent(false);
+    setPrivateResult(null);
+    setCopiedMode(null);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
@@ -42,6 +63,25 @@ export function AskQuestionModal({
   }, [open, onClose]);
 
   if (!open) return null;
+
+  const secretFullUrl =
+    privateResult && typeof window !== "undefined"
+      ? `${window.location.origin}${privateResult.secretPath}`
+      : privateResult?.secretPath ?? "";
+
+  const handleCopy = async (mode: "link" | "code") => {
+    if (!privateResult) return;
+    const text = mode === "link" ? secretFullUrl : privateResult.accessToken;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMode(mode);
+      window.setTimeout(() => {
+        setCopiedMode((cur) => (cur === mode ? null : cur));
+      }, 2200);
+    } catch {
+      // Ignore if clipboard API is unavailable
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,9 +115,13 @@ export function AskQuestionModal({
       setContent("");
       setSubmitting(false);
 
-      if (data.visibility === "PRIVATE") {
-        setPrivateSent(true);
-        onPrivateCreated();
+      if (data.visibility === "PRIVATE" && data.question) {
+        setPrivateResult({
+          question: data.question,
+          accessToken: data.accessToken ?? "",
+          secretPath: data.secretPath ?? "",
+        });
+        onPrivateCreated(data.question);
       } else if (data.question) {
         onPublicCreated(data.question);
         onClose();
@@ -114,29 +158,93 @@ export function AskQuestionModal({
           </button>
         </div>
 
-        {privateSent ? (
-          <div className="flex flex-col items-center rounded-2xl border-2 border-[#1b1424] bg-gradient-to-b from-[#ff6b35] to-[#d9261c] px-5 py-7 text-center text-[#fffdf5]">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-[#1b1424] bg-[#ffd84d] text-[#2b1410]">
+        {privateResult ? (
+          <div className="flex flex-col items-center rounded-2xl border-2 border-[#1b1424] bg-gradient-to-b from-[#3d1a5e] via-[#2b1448] to-[#1d1035] px-4 py-5 text-center text-[#fffdf5] sm:px-5 sm:py-6">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-[#1b1424] bg-[#ffd84d] text-[#2b1410]">
               <CheckCircle2 className="h-6 w-6" />
             </div>
             <p className="font-display mt-3 text-xl font-bold text-[#fffbe6]">
               Đã gửi mật thư riêng tư
             </p>
-            <div className="mt-5 flex items-center gap-2.5">
+            <p className="mt-1.5 text-xs leading-relaxed text-[#e9ddff]">
+              Chỉ bạn và chủ trang nhìn thấy câu hỏi này. Trình duyệt này đã tự
+              động lưu phiên để bạn xem lại bất cứ lúc nào.
+            </p>
+
+            {privateResult.accessToken && (
+              <div className="mt-4 w-full rounded-xl border border-[#ffd84d]/35 bg-[#120a24]/85 p-3 text-left">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#ffd84d]">
+                  <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                  <span>Link xem lại trên thiết bị khác (chỉ hiện 1 lần)</span>
+                </div>
+                <p className="mt-1.5 break-all rounded-lg bg-black/35 px-2.5 py-2 font-mono text-[11px] leading-snug text-[#fff5dc] select-all">
+                  {secretFullUrl}
+                </p>
+                <div className="mt-2.5 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleCopy("link")}
+                    className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#1b1424] bg-[#ffd84d] px-3 py-1.5 text-xs font-bold text-[#2b1410] transition hover:bg-[#ffe585]"
+                  >
+                    {copiedMode === "link" ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-[#14532d]" />
+                        <span>Đã chép link</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>Sao chép link</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy("code")}
+                    className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#ffd84d]/40 bg-[#2a1a4c] px-3 py-1.5 text-xs font-bold text-[#fff5dc] transition hover:bg-[#3a2468]"
+                  >
+                    {copiedMode === "code" ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-[#86efac]" />
+                        <span>Đã chép mã</span>
+                      </>
+                    ) : (
+                      <>
+                        <KeyRound className="h-3.5 w-3.5" />
+                        <span>Sao chép mã</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              {onViewPrivate && (
+                <button
+                  type="button"
+                  onClick={() => onViewPrivate(privateResult.question)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border-2 border-[#1b1424] bg-[#ffd84d] px-4 py-1.5 text-xs font-bold text-[#2b1410] shadow-[0_2px_0_#1b1424] transition hover:bg-[#ffe899]"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  <span>Xem mật thư</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
-                  setPrivateSent(false);
+                  setPrivateResult(null);
+                  setCopiedMode(null);
                   setVisibility("PUBLIC");
                 }}
-                className="cursor-pointer rounded-full border-2 border-[#1b1424] bg-[#fff6df] px-4 py-1.5 text-xs font-bold text-[#2b1410] shadow-[0_2px_0_#1b1410] transition hover:bg-[#ffe8a8]"
+                className="cursor-pointer rounded-full border-2 border-[#1b1424] bg-[#fff6df] px-4 py-1.5 text-xs font-bold text-[#2b1410] shadow-[0_2px_0_#1b1424] transition hover:bg-[#ffe8a8]"
               >
                 Viết thêm
               </button>
               <button
                 type="button"
                 onClick={onClose}
-                className="anime-btn-gold cursor-pointer rounded-full px-5 py-1.5 text-xs font-bold text-[#2b1410]"
+                className="cursor-pointer rounded-full border-2 border-[#ffd84d]/45 bg-transparent px-4 py-1.5 text-xs font-bold text-[#fff6df] transition hover:bg-white/10"
               >
                 Đóng
               </button>

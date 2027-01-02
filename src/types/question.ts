@@ -8,6 +8,7 @@ export interface PublicQuestion {
   answer: string | null;
   answeredAt: string | null;
   createdAt: string;
+  isOwnPrivate?: boolean;
 }
 
 export interface AdminQuestion extends PublicQuestion {

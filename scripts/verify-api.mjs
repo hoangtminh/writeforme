@@ -21,14 +21,17 @@ const BASE_URL = process.env.BASE_URL || "http://127.0.0.1:3000";
 const ADMIN_PASSWORD = loadEnvPassword();
 
 async function req(path, options = {}) {
-  const res = await fetch(`${BASE_URL}${path}`, options);
+  const { expectJson = true, ...fetchOptions } = options;
+  const res = await fetch(`${BASE_URL}${path}`, fetchOptions);
   const text = await res.text();
   let json = null;
-  try {
-    json = JSON.parse(text);
-  } catch (err) {
-    if (res.status >= 200 && res.status < 300) {
-      throw new Error(`Non-JSON ${res.status} response from ${path}: ${text.slice(0, 200)} (${err.message})`);
+  if (expectJson) {
+    try {
+      json = JSON.parse(text);
+    } catch (err) {
+      if (res.status >= 200 && res.status < 300) {
+        throw new Error(`Non-JSON ${res.status} response from ${path}: ${text.slice(0, 200)} (${err.message})`);
+      }
     }
   }
   return { status: res.status, headers: res.headers, json, text };
@@ -99,7 +102,7 @@ async function run() {
   );
   console.log("  [PASS] 3. Public question appears immediately on board");
 
-  // 4. Visitor creates a PRIVATE question -> NEVER appears in GET /api/questions
+  // 4. Visitor creates a PRIVATE question -> isolated from others, visible to sender via cookie & secret link
   const markerPriv = `VERIFY_PRIVATE_${Date.now()}`;
   const createPriv = await req("/api/questions", {
     method: "POST",
@@ -113,13 +116,89 @@ async function run() {
   });
   assert.equal(createPriv.status, 201);
   assert.equal(createPriv.json.visibility, "PRIVATE");
+  assert.ok(createPriv.json.accessToken, "Private question must return one-time accessToken");
+  assert.equal(
+    createPriv.json.secretPath,
+    `/secret/${createPriv.json.accessToken}`,
+    "Private question must return matching secretPath"
+  );
+  assert.equal(createPriv.json.question?.isOwnPrivate, true);
+  assert.equal(createPriv.json.question?.authorName, undefined);
 
+  const senderSetCookie = createPriv.headers.get("set-cookie");
+  assert.ok(
+    senderSetCookie && senderSetCookie.includes("yeq_sender_session="),
+    "Creating a private question must set HttpOnly yeq_sender_session cookie"
+  );
+  const senderCookieHeader = senderSetCookie.split(";")[0];
+  const accessToken = createPriv.json.accessToken;
+  const privId = createPriv.json.question.id;
+
+  // Other visitor (no cookie) must NEVER see the private question
   const pubCheckPriv = await req("/api/questions");
   assert.ok(
     !pubCheckPriv.json.questions.some((q) => q.content.includes(markerPriv)),
-    "PRIVATE question must NEVER appear in public GET /api/questions"
+    "PRIVATE question must NEVER appear in unauthenticated GET /api/questions"
   );
-  console.log("  [PASS] 4. Private question isolated from public API");
+
+  // Other visitor (different bogus sender cookie) must NEVER see the private question
+  const otherSenderCheck = await req("/api/questions", {
+    headers: { Cookie: "yeq_sender_session=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+  });
+  assert.ok(
+    !otherSenderCheck.json.questions.some((q) => q.content.includes(markerPriv)),
+    "PRIVATE question must NEVER leak to a different sender session cookie"
+  );
+
+  // Original sender (with HttpOnly cookie) DOES see their own private question
+  const ownerCheck = await req("/api/questions", {
+    headers: { Cookie: senderCookieHeader },
+  });
+  assert.equal(ownerCheck.status, 200);
+  const cacheControl = ownerCheck.headers.get("cache-control") || "";
+  assert.ok(
+    cacheControl.includes("no-store") && cacheControl.includes("private"),
+    "GET /api/questions must send private no-store cache headers"
+  );
+  const ownerPrivItem = ownerCheck.json.questions.find((q) => q.id === privId);
+  assert.ok(ownerPrivItem, "Original sender must see their own private question via cookie");
+  assert.equal(ownerPrivItem.isOwnPrivate, true);
+  assert.equal(ownerPrivItem.authorName, undefined);
+  assert.equal(ownerPrivItem.visibility, undefined);
+
+  // Secret lookup API rejects invalid token and resolves both raw token & full URL without any cookie
+  const badSecret = await req("/api/questions/secret", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token: "invalid_token_value_123456789012345" }),
+  });
+  assert.equal(badSecret.status, 404, "Invalid secret token must return 404");
+
+  const secretByToken = await req("/api/questions/secret", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token: accessToken }),
+  });
+  assert.equal(secretByToken.status, 200, "Valid raw accessToken must resolve private question");
+  assert.equal(secretByToken.json.question.id, privId);
+  assert.equal(secretByToken.json.question.isOwnPrivate, true);
+
+  const secretByUrl = await req("/api/questions/secret", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token: `${BASE_URL}/secret/${accessToken}` }),
+  });
+  assert.equal(secretByUrl.status, 200, "Valid full secret URL must resolve private question");
+  assert.equal(secretByUrl.json.question.id, privId);
+
+  // Dedicated magic link page /secret/[token] renders question content
+  const secretPageRes = await req(`/secret/${accessToken}`, { expectJson: false });
+  assert.equal(secretPageRes.status, 200);
+  assert.ok(
+    secretPageRes.text.includes(markerPriv),
+    "Secret magic link page must render the private question content"
+  );
+  console.log("  [PASS] 4. Private question isolated from others, accessible via sender cookie & secret link");
 
   // 5. Admin login wrong password -> 401; right password -> 200 + session cookie
   const badLogin = await req("/api/admin/login", {
@@ -187,6 +266,68 @@ async function run() {
     "Hidden question must disappear from public API"
   );
 
+  // Answer private question -> visible to original sender (cookie) & secret link, still hidden from others
+  const privAnswerText = "Đây là câu trả lời riêng tư từ chủ trang!";
+  const answerPrivRes = await req(`/api/admin/questions/${privId}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: cookieHeader,
+    },
+    body: JSON.stringify({ answer: privAnswerText }),
+  });
+  assert.equal(answerPrivRes.status, 200);
+
+  const ownerWithAnswer = await req("/api/questions", {
+    headers: { Cookie: senderCookieHeader },
+  });
+  assert.equal(
+    ownerWithAnswer.json.questions.find((q) => q.id === privId)?.answer,
+    privAnswerText,
+    "Original sender must see admin answer via sender cookie"
+  );
+
+  const secretWithAnswer = await req("/api/questions/secret", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token: accessToken }),
+  });
+  assert.equal(
+    secretWithAnswer.json.question.answer,
+    privAnswerText,
+    "Secret lookup must return admin answer"
+  );
+
+  // Hide private question -> disappears from sender cookie and secret lookup
+  const hidePrivRes = await req(`/api/admin/questions/${privId}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: cookieHeader,
+    },
+    body: JSON.stringify({ isHidden: true }),
+  });
+  assert.equal(hidePrivRes.status, 200);
+
+  const ownerAfterHide = await req("/api/questions", {
+    headers: { Cookie: senderCookieHeader },
+  });
+  assert.ok(
+    !ownerAfterHide.json.questions.some((q) => q.id === privId),
+    "Hidden private question must disappear from sender cookie view"
+  );
+
+  const secretAfterHide = await req("/api/questions/secret", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token: accessToken }),
+  });
+  assert.equal(
+    secretAfterHide.status,
+    404,
+    "Hidden private question must return 404 on secret lookup"
+  );
+
   // Clean up both test questions via DELETE
   const delPub = await req(`/api/admin/questions/${pubId}`, {
     method: "DELETE",
@@ -200,7 +341,7 @@ async function run() {
   });
   assert.equal(delPriv.status, 200);
 
-  console.log("  [PASS] 6. Admin read/answer/hide/delete & cleanup all verified");
+  console.log("  [PASS] 6. Admin read/answer/hide/delete & private reply/hide isolation all verified");
   console.log("ALL API SECURITY & FUNCTIONAL TESTS PASSED!");
 }
 

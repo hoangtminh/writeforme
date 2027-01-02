@@ -181,6 +181,7 @@ export function PlaqueDetailModal({
   const palette = ENVELOPE_PALETTE[theme];
   const adminMeta =
     isAdmin && isAdminQuestion(activeQuestion) ? activeQuestion : null;
+  const isOwnPrivate = !adminMeta && Boolean(activeQuestion.isOwnPrivate);
 
   const handleSaveAnswer = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -434,13 +435,34 @@ export function PlaqueDetailModal({
                   </div>
                 )}
 
+                {/* Sender's own Private Letter badge */}
+                {isOwnPrivate && (
+                  <div className="mb-4 flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#4c1d95] px-2.5 py-0.5 text-[11px] font-semibold text-[#f5f3ff]">
+                      <Lock className="h-3 w-3" />
+                      Mật thư của bạn — Chỉ bạn & chủ trang thấy
+                    </span>
+                    {activeQuestion.answer ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#0f766e] px-2.5 py-0.5 text-[11px] font-semibold text-[#f0fdfa]">
+                        <CheckCircle2 className="h-3 w-3" />
+                        Đã có hồi đáp
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#b45309] px-2.5 py-0.5 text-[11px] font-semibold text-[#fffbeb]">
+                        <Clock className="h-3 w-3" />
+                        Chờ chủ trang hồi đáp
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 {/* QUESTION ONLY (Zero extra title/timestamp labels) */}
                 <p className="font-hand whitespace-pre-wrap text-[19px] leading-[1.68] font-semibold text-[#26140c] sm:text-[21px]">
                   {activeQuestion.content}
                 </p>
 
-                {/* CLEAN MINIMAL HAIRLINE DIVIDER (only if Answer or Admin form follows) */}
-                {(isAdmin || activeQuestion.answer) && (
+                {/* CLEAN MINIMAL HAIRLINE DIVIDER (only if Answer, OwnPrivate hint, or Admin form follows) */}
+                {(isAdmin || activeQuestion.answer || isOwnPrivate) && (
                   <div
                     className="my-5 h-px w-full bg-gradient-to-r from-transparent via-[#b8864b]/50 to-transparent"
                     aria-hidden="true"
@@ -534,6 +556,11 @@ export function PlaqueDetailModal({
                     <p className="whitespace-pre-wrap text-[16px] leading-[1.75] text-[#2a160c] sm:text-[17.5px]">
                       {activeQuestion.answer}
                     </p>
+                  </div>
+                ) : isOwnPrivate ? (
+                  <div className="rounded-xl border border-dashed border-[#c99559]/65 bg-[#fffaf0]/80 px-4 py-3.5 text-sm leading-relaxed text-[#7a4b2a]">
+                    Chủ trang chưa hồi đáp mật thư này. Bạn có thể quay lại sau
+                    trên trình duyệt này hoặc mở lại bằng link bí mật đã lưu.
                   </div>
                 ) : null}
               </div>

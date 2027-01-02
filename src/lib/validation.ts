@@ -49,3 +49,11 @@ export const adminLoginSchema = z.object({
     .min(1, "Vui lòng nhập mật khẩu.")
     .max(128, "Mật khẩu không hợp lệ."),
 });
+
+export const secretLookupSchema = z.object({
+  token: z
+    .string()
+    .trim()
+    .min(1, "Vui lòng nhập mã hoặc đường dẫn mật thư.")
+    .max(300, "Mã mật thư không hợp lệ."),
+});

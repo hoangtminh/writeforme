@@ -2,17 +2,28 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createQuestionSchema } from "@/lib/validation";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import {
+  PRIVATE_NO_STORE_HEADERS,
+  generateAccessToken,
+  generateSenderToken,
+  getSenderCookieOptions,
+  getSenderTokenFromCookies,
+  getSenderTokenHashFromCookies,
+  hashAccessToken,
+  hashSenderToken,
+} from "@/lib/sender-session";
 import type { CardTheme, PublicQuestion } from "@/types/question";
 
 function toPublicQuestion(row: {
   id: string;
   content: string;
   cardTheme: string;
+  visibility?: string;
   answer: string | null;
   answeredAt: Date | null;
   createdAt: Date;
 }): PublicQuestion {
-  return {
+  const base: PublicQuestion = {
     id: row.id,
     content: row.content,
     cardTheme: (row.cardTheme as CardTheme) || "wood",
@@ -20,35 +31,53 @@ function toPublicQuestion(row: {
     answeredAt: row.answeredAt ? row.answeredAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
   };
+  if (row.visibility === "PRIVATE") {
+    base.isOwnPrivate = true;
+  }
+  return base;
 }
 
 export async function GET() {
   try {
-    // Strictly return only PUBLIC and non-hidden questions without author names
+    const senderTokenHash = await getSenderTokenHashFromCookies();
+
+    // Return PUBLIC non-hidden questions, plus the current browser's own PRIVATE non-hidden questions
     const rows = await prisma.question.findMany({
-      where: {
-        visibility: "PUBLIC",
-        isHidden: false,
-      },
+      where: senderTokenHash
+        ? {
+            isHidden: false,
+            OR: [
+              { visibility: "PUBLIC" },
+              { visibility: "PRIVATE", senderTokenHash },
+            ],
+          }
+        : {
+            visibility: "PUBLIC",
+            isHidden: false,
+          },
       orderBy: { createdAt: "desc" },
       select: {
         id: true,
         content: true,
         cardTheme: true,
+        visibility: true,
         answer: true,
         answeredAt: true,
         createdAt: true,
       },
     });
 
-    return NextResponse.json({
-      questions: rows.map(toPublicQuestion),
-    });
+    return NextResponse.json(
+      {
+        questions: rows.map(toPublicQuestion),
+      },
+      { headers: PRIVATE_NO_STORE_HEADERS }
+    );
   } catch (error) {
     console.error("GET /api/questions error:", error);
     return NextResponse.json(
       { error: "Không thể tải danh sách thiệp lúc này. Vui lòng thử lại." },
-      { status: 500 }
+      { status: 500, headers: PRIVATE_NO_STORE_HEADERS }
     );
   }
 }
@@ -74,26 +103,53 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: message }, { status: 400 });
     }
 
-    const created = await prisma.question.create({
-      data: {
-        authorName: parsed.data.authorName,
-        content: parsed.data.content,
-        visibility: parsed.data.visibility,
-        cardTheme: parsed.data.cardTheme,
-      },
-    });
+    if (parsed.data.visibility === "PRIVATE") {
+      const existingSenderToken = await getSenderTokenFromCookies();
+      const senderToken = existingSenderToken ?? generateSenderToken();
+      const senderTokenHash = hashSenderToken(senderToken);
+      const accessToken = generateAccessToken();
+      const accessTokenHash = hashAccessToken(accessToken);
 
-    if (created.visibility === "PRIVATE") {
-      return NextResponse.json(
+      const created = await prisma.question.create({
+        data: {
+          authorName: parsed.data.authorName,
+          content: parsed.data.content,
+          visibility: "PRIVATE",
+          cardTheme: parsed.data.cardTheme,
+          senderTokenHash,
+          accessTokenHash,
+        },
+      });
+
+      const response = NextResponse.json(
         {
           ok: true,
           visibility: "PRIVATE",
           message:
             "Mật thư của bạn đã được niêm phong và gửi kín tới chủ trang.",
+          question: toPublicQuestion(created),
+          accessToken,
+          secretPath: `/secret/${accessToken}`,
         },
-        { status: 201 }
+        { status: 201, headers: PRIVATE_NO_STORE_HEADERS }
       );
+
+      response.cookies.set({
+        ...getSenderCookieOptions(),
+        value: senderToken,
+      });
+
+      return response;
     }
+
+    const created = await prisma.question.create({
+      data: {
+        authorName: parsed.data.authorName,
+        content: parsed.data.content,
+        visibility: "PUBLIC",
+        cardTheme: parsed.data.cardTheme,
+      },
+    });
 
     return NextResponse.json(
       {

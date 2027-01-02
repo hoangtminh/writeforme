@@ -217,6 +217,7 @@ export function EmaPlaque({
   const isCrimson = theme === "crimson";
 
   const adminMeta = isAdmin && isAdminQuestion(question) ? question : null;
+  const isOwnPrivate = !adminMeta && Boolean(question.isOwnPrivate);
   const isHiddenCard = Boolean(adminMeta?.isHidden);
 
   const flapColor =
@@ -356,12 +357,25 @@ export function EmaPlaque({
                   </span>
                 )}
               </div>
+            ) : isOwnPrivate ? (
+              <div className="mb-0.5 flex flex-wrap items-center gap-0.5">
+                <span className="inline-flex items-center gap-0.5 rounded-full border border-[#1b1424] bg-[#6d28d9] px-1.5 py-0 text-[7px] font-bold text-white">
+                  <Lock className="h-1.5 w-1.5" />
+                  Của bạn
+                </span>
+                {question.answer && (
+                  <span className="inline-flex items-center gap-0.5 rounded-full border border-[#1b1424] bg-[#0d9488] px-1 py-0 text-[7px] font-bold text-white">
+                    <CheckCircle2 className="h-1.5 w-1.5" />
+                    Đã đáp
+                  </span>
+                )}
+              </div>
             ) : null}
 
             {/* Crisp Sans Typography for compact legibility — ZERO sender name */}
             <p
               className={`font-sans text-[9.5px] leading-[1.24] font-medium [@media(min-height:840px)]:text-[10.5px] [@media(min-height:840px)]:leading-[1.28] ${
-                adminMeta ? "line-clamp-2" : "line-clamp-3"
+                adminMeta || isOwnPrivate ? "line-clamp-2" : "line-clamp-3"
               } ${isCrimson ? "text-[#fff8ea]" : "text-[#261718]"}`}
             >
               {question.content}

@@ -9,16 +9,19 @@ generator client {
 }
 
 model Question {
-  id         String    @id @default(cuid())
-  authorName String    @default("Ẩn danh")
-  content    String
-  visibility String    @default("PUBLIC") // "PUBLIC" | "PRIVATE"
-  cardTheme  String    @default("wood")   // "wood" | "mai" | "dao" | "crimson"
-  answer     String?
-  answeredAt DateTime?
-  isHidden   Boolean   @default(false)
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
+  id              String    @id @default(cuid())
+  authorName      String    @default("Ẩn danh")
+  content         String
+  visibility      String    @default("PUBLIC") // "PUBLIC" | "PRIVATE"
+  cardTheme       String    @default("wood")   // "wood" | "mai" | "dao" | "crimson"
+  answer          String?
+  answeredAt      DateTime?
+  isHidden        Boolean   @default(false)
+  senderTokenHash String?
+  accessTokenHash String?   @unique
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   @@index([visibility, isHidden, createdAt])
+  @@index([senderTokenHash, visibility, isHidden, createdAt])
 }

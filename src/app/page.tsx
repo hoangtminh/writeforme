@@ -1,6 +1,7 @@
 import React from "react";
 import { prisma } from "@/lib/prisma";
 import { isAdminAuthenticated } from "@/lib/auth";
+import { getSenderTokenHashFromCookies } from "@/lib/sender-session";
 import { TempleBoardApp } from "@/components/board/TempleBoardApp";
 import type {
   AdminQuestion,
@@ -12,32 +13,50 @@ import type {
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const isAdmin = await isAdminAuthenticated();
+  const [isAdmin, senderTokenHash] = await Promise.all([
+    isAdminAuthenticated(),
+    getSenderTokenHashFromCookies(),
+  ]);
 
-  const publicRows = await prisma.question.findMany({
-    where: {
-      visibility: "PUBLIC",
-      isHidden: false,
-    },
+  const visibleRows = await prisma.question.findMany({
+    where: senderTokenHash
+      ? {
+          isHidden: false,
+          OR: [
+            { visibility: "PUBLIC" },
+            { visibility: "PRIVATE", senderTokenHash },
+          ],
+        }
+      : {
+          visibility: "PUBLIC",
+          isHidden: false,
+        },
     orderBy: { createdAt: "desc" },
     select: {
       id: true,
       content: true,
       cardTheme: true,
+      visibility: true,
       answer: true,
       answeredAt: true,
       createdAt: true,
     },
   });
 
-  const initialPublicQuestions: PublicQuestion[] = publicRows.map((row) => ({
-    id: row.id,
-    content: row.content,
-    cardTheme: (row.cardTheme as CardTheme) || "wood",
-    answer: row.answer,
-    answeredAt: row.answeredAt ? row.answeredAt.toISOString() : null,
-    createdAt: row.createdAt.toISOString(),
-  }));
+  const initialPublicQuestions: PublicQuestion[] = visibleRows.map((row) => {
+    const q: PublicQuestion = {
+      id: row.id,
+      content: row.content,
+      cardTheme: (row.cardTheme as CardTheme) || "wood",
+      answer: row.answer,
+      answeredAt: row.answeredAt ? row.answeredAt.toISOString() : null,
+      createdAt: row.createdAt.toISOString(),
+    };
+    if (row.visibility === "PRIVATE") {
+      q.isOwnPrivate = true;
+    }
+    return q;
+  });
 
   let initialAdminQuestions: AdminQuestion[] = [];
   if (isAdmin) {

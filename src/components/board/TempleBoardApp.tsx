@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useMemo, useRef, useState } from "react";
-import { PenLine, Wind, ChevronDown, ArrowUp } from "lucide-react";
+import { PenLine, Wind, ChevronDown, ArrowUp, Lock } from "lucide-react";
 import type {
   AdminFilter,
   AdminQuestion,
@@ -13,6 +13,7 @@ import { BlossomCanvas } from "@/components/scene/BlossomCanvas";
 import { WoodenRack } from "@/components/board/WoodenRack";
 import { PlaqueDetailModal } from "@/components/modal/PlaqueDetailModal";
 import { AskQuestionModal } from "@/components/modal/AskQuestionModal";
+import { SecretLookupModal } from "@/components/modal/SecretLookupModal";
 import { AdminToolbar } from "@/components/admin/AdminToolbar";
 import { useBoardPendulumPhysics } from "@/hooks/usePendulumPhysics";
 
@@ -53,6 +54,7 @@ export function TempleBoardApp({
     null
   );
   const [askOpen, setAskOpen] = useState(false);
+  const [secretLookupOpen, setSecretLookupOpen] = useState(false);
   const [newlyHungId, setNewlyHungId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -110,11 +112,18 @@ export function TempleBoardApp({
     [isAdmin, showToast]
   );
 
-  const handlePrivateCreated = useCallback(() => {
-    if (isAdmin) {
-      void fetchAdminData();
-    }
-  }, [isAdmin, fetchAdminData]);
+  const handlePrivateCreated = useCallback(
+    (created: PublicQuestion) => {
+      setPublicQuestions((prev) =>
+        prev.some((q) => q.id === created.id) ? prev : [created, ...prev]
+      );
+      setNewlyHungId(created.id);
+      if (isAdmin) {
+        void fetchAdminData();
+      }
+    },
+    [isAdmin, fetchAdminData]
+  );
 
   const handleAdminUpdated = useCallback((updated: AdminQuestion) => {
     setAdminQuestions((prev) =>
@@ -123,10 +132,11 @@ export function TempleBoardApp({
     setSelectedQuestion(updated);
 
     setPublicQuestions((prev) => {
-      const shouldShowPublic =
-        updated.visibility === "PUBLIC" && !updated.isHidden;
-      const exists = prev.some((q) => q.id === updated.id);
-      if (!shouldShowPublic) {
+      const existing = prev.find((q) => q.id === updated.id);
+      const isOwnPrivate = Boolean(existing?.isOwnPrivate);
+      const shouldShow =
+        !updated.isHidden && (updated.visibility === "PUBLIC" || isOwnPrivate);
+      if (!shouldShow) {
         return prev.filter((q) => q.id !== updated.id);
       }
       const pub: PublicQuestion = {
@@ -136,8 +146,11 @@ export function TempleBoardApp({
         answer: updated.answer,
         answeredAt: updated.answeredAt,
         createdAt: updated.createdAt,
+        ...(isOwnPrivate ? { isOwnPrivate: true } : {}),
       };
-      return exists ? prev.map((q) => (q.id === pub.id ? pub : q)) : [pub, ...prev];
+      return existing
+        ? prev.map((q) => (q.id === pub.id ? pub : q))
+        : [pub, ...prev];
     });
   }, []);
 
@@ -164,6 +177,11 @@ export function TempleBoardApp({
   const adminStats = useMemo(
     () => (isAdmin ? computeStats(adminQuestions) : null),
     [isAdmin, adminQuestions]
+  );
+
+  const ownPrivateQuestions = useMemo(
+    () => publicQuestions.filter((q) => q.isOwnPrivate),
+    [publicQuestions]
   );
 
   const visibleQuestions: AnyQuestion[] = useMemo(() => {
@@ -242,6 +260,21 @@ export function TempleBoardApp({
                   <span>Đung đưa</span>
                 </button>
 
+                {!isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setSecretLookupOpen(true)}
+                    className="font-chunky flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-[#ffd05b]/45 bg-[#191538]/85 px-5 py-2.5 text-sm font-bold text-[#fff3d1] shadow-[0_3px_0_#16111f] backdrop-blur-xs transition hover:border-[#ffd05b]/80 hover:bg-[#251e52]"
+                  >
+                    <Lock className="h-4 w-4 text-[#ffd05b]" />
+                    <span>
+                      {ownPrivateQuestions.length > 0
+                        ? `Mật thư của tôi (${ownPrivateQuestions.length})`
+                        : "Mở mật thư"}
+                    </span>
+                  </button>
+                )}
+
                 {/* Mobile-only CTA to scroll down to the hanging envelope board */}
                 <button
                   type="button"
@@ -317,6 +350,17 @@ export function TempleBoardApp({
         onClose={() => setAskOpen(false)}
         onPublicCreated={handlePublicCreated}
         onPrivateCreated={handlePrivateCreated}
+        onViewPrivate={(q) => {
+          setAskOpen(false);
+          setSelectedQuestion(q);
+        }}
+      />
+
+      <SecretLookupModal
+        open={secretLookupOpen}
+        ownPrivateQuestions={ownPrivateQuestions}
+        onClose={() => setSecretLookupOpen(false)}
+        onOpenQuestion={(q) => setSelectedQuestion(q)}
       />
     </div>
   );
